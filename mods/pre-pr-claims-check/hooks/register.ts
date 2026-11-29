@@ -23,8 +23,24 @@ async function defaultBranch($: EngineInterface): Promise<string> {
   return (await output($, ['gh', 'repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])).trim()
 }
 
-/** The findings on the lines the branch adds to Markdown files since it left `base`. */
-async function findingsOnBranch($: EngineInterface, base: string): Promise<Finding[]> {
+/**
+ * What an edit compares: the pull request's own base and head on `origin`, as GitHub records them.
+ * Without this, an edit with no `--base` compared the checkout with the default branch, and a PR into
+ * another branch (a `staging`, say) answered for every commit that branch holds ahead of the default.
+ */
+async function editedRange($: EngineInterface, pr: string | undefined): Promise<{ base: string; head: string }> {
+  const named = pr === undefined ? [] : [pr]
+  const [base, head] = (
+    await output($, ['gh', 'pr', 'view', ...named, '--json', 'baseRefName,headRefName', '--jq', '.baseRefName + " " + .headRefName'])
+  )
+    .trim()
+    .split(' ')
+  if (!base || !head) throw new Error('gh pr view gave no base and head')
+  return { base, head: `origin/${head}` }
+}
+
+/** The findings on the lines `head` adds to Markdown files since it left `base`. */
+async function findingsOnBranch($: EngineInterface, base: string, head = 'HEAD'): Promise<Finding[]> {
   const diff = await output($, [
     'git',
     'diff',
@@ -33,7 +49,7 @@ async function findingsOnBranch($: EngineInterface, base: string): Promise<Findi
     '--no-prefix',
     '--find-renames',
     `--unified=${WHOLE_FILE}`,
-    `origin/${base}...HEAD`,
+    `origin/${base}...${head}`,
     '--',
     ':(icase)*.md',
     ':(icase)*.markdown',
@@ -55,21 +71,36 @@ async function findingsInBody($: EngineInterface, body: Body | undefined): Promi
   return findingsInText(text, 'PR body')
 }
 
+/** The base and head one call's branch check compares. */
+async function rangeFor($: EngineInterface, call: PrCall): Promise<{ base: string; head?: string }> {
+  if (call.base !== undefined) return { base: call.base }
+  if (call.isEdit === true) {
+    try {
+      return await editedRange($, call.pr)
+    } catch (error) {
+      // A pull request gh cannot read is compared as before: the checkout against the default branch.
+      logQuietly($, 'reading the pull request', error)
+    }
+  }
+  return { base: await defaultBranch($) }
+}
+
 /**
  * Every finding in the calls' titles and bodies and in the branch's added Markdown lines.
  * A git or gh call that fails leaves the branch unchecked rather than blocking the command.
  */
 async function findingsFor($: EngineInterface, calls: readonly PrCall[]): Promise<Finding[]> {
   const found: Finding[] = []
-  const bases = new Set<string | undefined>()
+  const checked = new Set<string>()
   for (const call of calls) {
     if (call.title !== undefined) found.push(...findingsInText(call.title, 'PR title'))
     found.push(...(await findingsInBody($, call.body)))
-    bases.add(call.base)
-  }
-  for (const base of bases) {
     try {
-      found.push(...(await findingsOnBranch($, base ?? (await defaultBranch($)))))
+      const { base, head } = await rangeFor($, call)
+      const range = `${base}...${head ?? 'HEAD'}`
+      if (checked.has(range)) continue
+      checked.add(range)
+      found.push(...(await findingsOnBranch($, base, head)))
     } catch (error) {
       logQuietly($, 'checking the branch', error)
     }

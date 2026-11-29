@@ -15,7 +15,7 @@ function markdownDiff(path: string, lines: readonly string[]): string {
 }
 
 /** The repo beneath the mod: what git and gh answer, the files it can read, and every call made. */
-type Repo = { base: string; diff: string; isDiffFailing: boolean; files: Record<string, string>; runs: string[]; ran: string[] }
+type Repo = { base: string; pr?: string; diff: string; isDiffFailing: boolean; files: Record<string, string>; runs: string[]; ran: string[] }
 
 function repoOn(on: On, change: Partial<Repo> = {}): Repo {
   const repo: Repo = { base: 'main', diff: '', isDiffFailing: false, files: {}, runs: [], ran: [], ...change }
@@ -25,6 +25,7 @@ function repoOn(on: On, change: Partial<Repo> = {}): Repo {
     const argv = e.argv.join(' ')
     repo.runs.push(argv)
     if (argv.startsWith('gh repo view')) return answer(0, `${repo.base}\n`)
+    if (argv.startsWith('gh pr view')) return repo.pr === undefined ? answer(1, '', 'no pull requests found') : answer(0, `${repo.pr}\n`)
     if (argv.startsWith('git diff')) return repo.isDiffFailing ? answer(128, '', "fatal: bad revision 'origin/main...HEAD'") : answer(0, repo.diff)
     return answer(1, '', 'unexpected command')
   })
@@ -61,7 +62,8 @@ test('prCalls reads the title, the body and the base, however the command passes
   expect(prCalls('gh pr create --title=One --body-file - <<EOF\nThe body\nEOF', 'bash')).toEqual([
     { title: 'One', body: { text: 'The body' } },
   ])
-  expect(prCalls('cd repo && gh pr edit 12 --body-file notes.md', 'bash')).toEqual([{ body: { file: 'notes.md' } }])
+  expect(prCalls('cd repo && gh pr edit 12 --body-file notes.md', 'bash')).toEqual([{ body: { file: 'notes.md' }, isEdit: true, pr: '12' }])
+  expect(prCalls('gh pr edit --title x', 'bash')).toEqual([{ title: 'x', isEdit: true }])
   expect(prCalls("gh pr create --title \"It`\"s\" --body @'\nLine one\nLine two\n'@", 'powershell')).toEqual([
     { title: 'It"s', body: { text: 'Line one\nLine two' } },
   ])
@@ -167,6 +169,20 @@ test('--base sets what the branch is compared with, and gh is not asked for the 
   await $.tool.call({ tool: 'Bash', command: 'gh pr create --base release --title "x" --body "y"' })
   expect(repo.runs.some(run => run.includes('origin/release...HEAD'))).toBe(true)
   expect(repo.runs.some(run => run.startsWith('gh '))).toBe(false)
+})
+
+test("an edit compares the pull request's own base and head, so commits its base holds ahead of the default are not checked", async ($, on) => {
+  const repo = repoOn(on, { pr: 'staging fix-gate', diff: markdownDiff('docs/notes.md', ['+Clean.']) })
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr edit 286 --title "Fix the gate"' })).deny).toBeUndefined()
+  expect(repo.runs).toContain('gh pr view 286 --json baseRefName,headRefName --jq .baseRefName + " " + .headRefName')
+  expect(repo.runs.some(run => run.includes('origin/staging...origin/fix-gate'))).toBe(true)
+  expect(repo.runs.some(run => run.startsWith('gh repo view'))).toBe(false)
+})
+
+test('an edit whose pull request gh cannot read compares the checkout with the default branch, as before', async ($, on) => {
+  const repo = repoOn(on)
+  await $.tool.call({ tool: 'Bash', command: 'gh pr edit --title "x"' })
+  expect(repo.runs.some(run => run.includes('origin/main...HEAD'))).toBe(true)
 })
 
 test('other commands, gh ones included, are untouched and run nothing', async ($, on) => {
