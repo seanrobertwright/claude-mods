@@ -656,10 +656,10 @@ paths.ts:42   register.tsx:12-30       a file:line citation
 forty-four entries                      a count spelled out from eleven up, before a plural noun
 ```
 
-- **What it reads:** the title; the body, given inline, in a heredoc or a PowerShell here-string, or in the file `--body-file` names (`-` takes the heredoc); and the lines the branch adds to Markdown files since it left its base, which is `--base` or else the repo's default branch. Lines the branch did not add are left alone.
+- **What it reads:** the title; the body, given inline, in a heredoc or a PowerShell here-string, or in the file `--body-file` names (`-` takes the heredoc); and the lines the branch adds to Markdown files since it left its base. That base is `--base`; for `gh pr edit` without one, the pull request's own base, compared with its head on `origin`; otherwise the repo's default branch. Lines the branch did not add are left alone.
 - **What it lets through:** a count in digits, a count up to ten, and a number word not followed by a plural noun. Telling a hand-typed count in digits from any other number would refuse good pull requests, so it does not try.
 - **Any finding refuses the call.** No finding lets it through.
-- **It checks in a headless session too.** It asks no one, and agents working on their own open many of the pull requests it is for. It runs `git diff`, and `gh` when there is no `--base`, but starts no prompt and no headless run.
+- **It checks in a headless session too.** It asks no one, and agents working on their own open many of the pull requests it is for. It runs `git diff`, and `gh` when there is no `--base` (`gh pr view` for an edit, else `gh repo view`), but starts no prompt and no headless run.
 - When git cannot compare the branch with the base on `origin`, for instance before the base is fetched, it checks only the title and the body.
 - It does not check code comments, files other than Markdown, the text `--fill` takes from the commits, or whether a claim is true.
 

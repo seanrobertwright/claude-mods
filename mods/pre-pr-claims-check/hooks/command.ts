@@ -3,8 +3,11 @@ export type Shell = 'bash' | 'powershell'
 /** Where a PR's body comes from: its text as the command gives it, or a file to read. */
 export type Body = { text: string } | { file: string }
 
-/** One `gh pr create` or `gh pr edit` in a shell command, with what it sets. */
-export type PrCall = { title?: string; body?: Body; base?: string }
+/**
+ * One `gh pr create` or `gh pr edit` in a shell command, with what it sets. An edit also carries
+ * `isEdit`, and `pr` when it names the pull request (a number, URL or branch) rather than taking the current branch's.
+ */
+export type PrCall = { title?: string; body?: Body; base?: string; isEdit?: true; pr?: string }
 
 /**
  * Stands in for a heredoc or a here-string taken out of the command, so a word
@@ -169,6 +172,12 @@ export function prCalls(command: string, shell: Shell): PrCall[] {
     if (at < 0) continue
     const flags = readFlags(words.slice(at + 3))
     const call: PrCall = {}
+    if (words[at + 2] === 'edit') {
+      call.isEdit = true
+      // gh takes the pull request as the word right after `edit`, before any flag.
+      const named = words[at + 3]
+      if (named !== undefined && !named.startsWith('-')) call.pr = named
+    }
     if (flags.title !== undefined) call.title = inlineIn(flags.title, inline.texts) ?? flags.title
     const body = bodyOf(flags, inline.texts)
     if (body !== undefined) call.body = body
